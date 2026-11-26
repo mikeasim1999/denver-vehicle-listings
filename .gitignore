@@ -18,6 +18,7 @@ venv/
 # OS files
 .DS_Store
 Thumbs.db
+Claude.md
 
 # Databricks
 .databricks/
