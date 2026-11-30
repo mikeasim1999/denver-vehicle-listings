@@ -96,6 +96,11 @@ KEYS = {
     "denver_vehicle_listings": ["transaction_listing_id"]
 }
 
+# Tables listed here skip data quality checks entirely (DQ not required).
+# Every other table MUST have checks (seeded or auto-generated from KEYS) or the run fails.
+DQ_EXEMPT = [
+]
+
 # COMMAND ----------
 
 # MAGIC %md
@@ -147,7 +152,11 @@ sql_queries_df = load_sql_queries()
 
 # COMMAND ----------
 
-dq_rules  = pull_data_quality_checks(DATA_SOURCE)
+# MAGIC %run "/Workspace/Users/mike.asim1999@gmail.com/main/databricks-shared-utilities/functions/build_dq_checks"
+
+# COMMAND ----------
+
+dq_rules = pull_data_quality_checks(DATA_SOURCE)
 
 # COMMAND ----------
 
@@ -184,6 +193,7 @@ def main_etl(table_name):
     was_forced_full_load = False
     num_source = num_target = num_inserted = num_updated = num_deleted = num_copied = 0
     dq_results = []
+    df = None
 
     target_table = f"{CATALOG}.{TARGET_SCHEMA}.{table_name}"
     table_exists = spark.catalog.tableExists(target_table)
@@ -243,11 +253,18 @@ def main_etl(table_name):
         logger.info(f"Executing SQL query")
         read_start = datetime.now()
         df = spark.sql(sql_query)
+        df = df.cache()
+        read_duration_rows = df.count()
 
         read_duration = (datetime.now() - read_start).total_seconds()
         logger.info(f"Read completed in {read_duration:.2f}s")
 
-        dq_results = run_data_quality_checks(table_name, df, dq_rules, run_id)
+        if table_name in DQ_EXEMPT:
+            logger.info(f"{table_name} is DQ-exempt - skipping data quality checks")
+            dq_results = []
+        else:
+            rules = build_dq_checks(table_name, dq_rules)
+            dq_results = run_data_quality_checks(table_name, df, rules, run_id)
 
         has_data = bool(df.take(1))
         if not has_data:
@@ -346,6 +363,8 @@ def main_etl(table_name):
         logger.error(traceback.format_exc())
 
     finally:
+        if df is not None:
+            df.unpersist()
         result["dq_results"] = dq_results
         result.setdefault("duration", duration)
         result.setdefault("effective_mode", effective_mode)
